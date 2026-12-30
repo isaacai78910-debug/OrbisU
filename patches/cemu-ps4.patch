@@ -967,7 +967,7 @@ index 00000000..8b359719
 +
 +namespace CremaSaveState
 +{
-+// /data/Crema/savestates/<title ID>/slot<N>.state (slot 1-10) and its picture, slot<N>.png
++// /data/Crema/profiles/<profile-id>/savestates/<title ID>/slot<N>.state and slot<N>.png.
 +std::string SlotPath(uint64_t titleId, int slot);
 +std::string PicturePath(uint64_t titleId, int slot);
 +
