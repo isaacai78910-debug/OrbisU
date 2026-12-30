@@ -163,13 +163,189 @@ index 8609fd80..475b044d 100644
  	std::string GetMlcStoragePath(TitleId titleId);
  	void MlcStorageMountAllTitles();
  
+diff --git a/src/gui/ps4/CremaProfiles.h b/src/gui/ps4/CremaProfiles.h
+new file mode 100644
+index 00000000..00000000
+--- /dev/null
++++ b/src/gui/ps4/CremaProfiles.h
+@@ -0,0 +1,16 @@
++#pragma once
++
++#include <string>
++#include <vector>
++
++namespace CremaProfiles
++{
++// Profiles own only MLC save data. The rest of the MLC is shared through links.
++void Initialize(const std::string& dataDir);
++std::vector<std::string> List(const std::string& dataDir);
++std::string ActiveId(const std::string& dataDir);
++std::string ActiveName(const std::string& dataDir);
++bool Select(const std::string& dataDir, size_t index);
++bool CreateNext(const std::string& dataDir);
++bool PrepareMlc(const std::string& dataDir, const std::string& profileId);
++}
+diff --git a/src/gui/ps4/CremaProfiles.cpp b/src/gui/ps4/CremaProfiles.cpp
+new file mode 100644
+index 00000000..00000000
+--- /dev/null
++++ b/src/gui/ps4/CremaProfiles.cpp
+@@ -0,0 +1,147 @@
++#include "gui/ps4/CremaProfiles.h"
++
++#include <algorithm>
++#include <cstdio>
++#include <filesystem>
++#include <fstream>
++#include <string>
++#include <system_error>
++
++namespace fs = std::filesystem;
++namespace CremaProfiles
++{
++namespace
++{
++fs::path Root(const std::string& dataDir) { return fs::path(dataDir) / "profiles"; }
++fs::path ActiveFile(const std::string& dataDir) { return Root(dataDir) / "active.txt"; }
++
++std::string Read(const fs::path& path)
++{
++    std::ifstream in(path);
++    std::string value;
++    std::getline(in, value);
++    return value;
++}
++
++bool WriteAtomic(const fs::path& path, const std::string& value)
++{
++    std::error_code ec;
++    fs::create_directories(path.parent_path(), ec);
++    const fs::path temp = path.string() + ".part";
++    {
++        std::ofstream out(temp, std::ios::trunc);
++        if (!out || !(out << value << "\n"))
++            return false;
++    }
++    fs::rename(temp, path, ec);
++    if (ec)
++    {
++        fs::remove(temp);
++        return false;
++    }
++    return true;
++}
++
++std::string Name(const fs::path& folder)
++{
++    const std::string name = Read(folder / "name.txt");
++    return name.empty() ? folder.filename().string() : name;
++}
++
++bool LinkIfMissing(const fs::path& source, const fs::path& destination)
++{
++    std::error_code ec;
++    if (fs::exists(destination, ec) || fs::is_symlink(destination, ec))
++        return true;
++    if (!fs::exists(source, ec))
++        fs::create_directories(source, ec);
++    ec.clear();
++    fs::create_symlink(source, destination, ec);
++    return !ec;
++}
++}
++
++std::vector<std::string> List(const std::string& dataDir)
++{
++    std::vector<std::string> ids;
++    std::error_code ec;
++    for (const auto& entry : fs::directory_iterator(Root(dataDir), ec))
++        if (entry.is_directory(ec) && entry.path().filename().string().size() == 5 &&
++            entry.path().filename().string()[0] == 'p')
++            ids.push_back(entry.path().filename().string());
++    std::sort(ids.begin(), ids.end());
++    return ids;
++}
++
++std::string ActiveId(const std::string& dataDir)
++{
++    const std::string id = Read(ActiveFile(dataDir));
++    const auto ids = List(dataDir);
++    return std::find(ids.begin(), ids.end(), id) != ids.end() ? id : (ids.empty() ? "p0001" : ids.front());
++}
++
++std::string ActiveName(const std::string& dataDir)
++{
++    return Name(Root(dataDir) / ActiveId(dataDir));
++}
++
++void Initialize(const std::string& dataDir)
++{
++    std::error_code ec;
++    fs::create_directories(Root(dataDir) / "p0001" / "mlc01" / "usr" / "save", ec);
++    if (!fs::exists(Root(dataDir) / "p0001" / "name.txt", ec))
++        WriteAtomic(Root(dataDir) / "p0001" / "name.txt", "Player 1");
++    if (Read(ActiveFile(dataDir)).empty())
++        WriteAtomic(ActiveFile(dataDir), "p0001");
++}
++
++bool Select(const std::string& dataDir, size_t index)
++{
++    const auto ids = List(dataDir);
++    return index < ids.size() && WriteAtomic(ActiveFile(dataDir), ids[index]);
++}
++
++bool CreateNext(const std::string& dataDir)
++{
++    const auto ids = List(dataDir);
++    unsigned next = 1;
++    for (const auto& id : ids)
++        next = std::max(next, (unsigned)std::strtoul(id.c_str() + 1, nullptr, 10) + 1);
++    char id[8];
++    std::snprintf(id, sizeof(id), "p%04u", next);
++    const fs::path folder = Root(dataDir) / id;
++    std::error_code ec;
++    if (!fs::create_directories(folder / "mlc01" / "usr" / "save", ec) || ec)
++        return false;
++    if (!WriteAtomic(folder / "name.txt", "Player " + std::to_string(next)))
++        return false;
++    return WriteAtomic(ActiveFile(dataDir), id);
++}
++
++bool PrepareMlc(const std::string& dataDir, const std::string& profileId)
++{
++    const fs::path shared = fs::path(dataDir) / "mlc01";
++    const fs::path local = Root(dataDir) / profileId / "mlc01";
++    std::error_code ec;
++    fs::create_directories(shared / "usr", ec);
++    fs::create_directories(local / "usr" / "save", ec);
++    if (ec)
++        return false;
++
++    // All top-level MLC content except usr is shared (updates, system titles, caches).
++    for (const auto& entry : fs::directory_iterator(shared, ec))
++    {
++        const std::string name = entry.path().filename().string();
++        if (name != "usr" && !LinkIfMissing(entry.path(), local / name))
++            return false;
++    }
++    // Under usr, everything except save is shared. Online staging writes into this profile's save.
++    for (const auto& entry : fs::directory_iterator(shared / "usr", ec))
++    {
++        const std::string name = entry.path().filename().string();
++        if (name != "save" && !LinkIfMissing(entry.path(), local / "usr" / name))
++            return false;
++    }
++    return true;
++}
++}
 diff --git a/src/Cafe/CremaSaveState.cpp b/src/Cafe/CremaSaveState.cpp
 new file mode 100755
 index 00000000..5e9e1bfe
 --- /dev/null
 +++ b/src/Cafe/CremaSaveState.cpp
-@@ -0,0 +1,530 @@
+@@ -0,0 +1,531 @@
 +#include "Cafe/CremaSaveState.h"
++#include "gui/ps4/CremaProfiles.h"
 +
 +#include "Cafe/CafeSystem.h"
 +#include "Cafe/HW/Espresso/Recompiler/PPCRecompiler.h"
@@ -400,12 +576,12 @@ index 00000000..5e9e1bfe
 +
 +std::string SlotPath(uint64_t titleId, int slot)
 +{
-+	return fmt::format("/data/Crema/savestates/{:016x}/slot{}.state", titleId, slot);
++	return fmt::format("/data/Crema/profiles/{}/savestates/{:016x}/slot{}.state", CremaProfiles::ActiveId("/data/Crema"), titleId, slot);
 +}
 +
 +std::string PicturePath(uint64_t titleId, int slot)
 +{
-+	return fmt::format("/data/Crema/savestates/{:016x}/slot{}.png", titleId, slot);
++	return fmt::format("/data/Crema/profiles/{}/savestates/{:016x}/slot{}.png", CremaProfiles::ActiveId("/data/Crema"), titleId, slot);
 +}
 +
 +bool ReadHeader(const std::string& path, Header* header)
@@ -12040,9 +12216,11 @@ new file mode 100644
 index 00000000..4bf74648
 --- /dev/null
 +++ b/src/gui/ps4/CMakeLists.txt
-@@ -0,0 +1,55 @@
+@@ -0,0 +1,57 @@
 +add_library(CemuPS4Gui
 +	PS4WindowSystem.cpp
++	CremaProfiles.cpp
++	CremaProfiles.h
 +	CremaCheats.cpp
 +	CremaCheats.h
 +	CremaCheatSources.cpp
@@ -12591,7 +12769,7 @@ new file mode 100755
 index 00000000..71d87609
 --- /dev/null
 +++ b/src/gui/ps4/CremaCheatSources.h
-@@ -0,0 +1,38 @@
+@@ -0,0 +1,39 @@
 +// Where a game's cheats come from, besides typing them in: the internet (the Wii U cheat archive
 +// on GitHub, KatsuMaki1/Wiiu-Cheats-Repo, JGecko U lists collected from GBAtemp, named by the
 +// game's product code; and the addresses in crema.ini's cheat_urls) and the cheats folder
@@ -12600,6 +12778,7 @@ index 00000000..71d87609
 +#pragma once
 +
 +#include "gui/ps4/CremaCheats.h"
++#include "gui/ps4/CremaProfiles.h"
 +
 +#include <string>
 +#include <vector>
@@ -13993,8 +14172,9 @@ new file mode 100644
 index 00000000..fda02d9c
 --- /dev/null
 +++ b/src/gui/ps4/CremaOnline.cpp
-@@ -0,0 +1,352 @@
+@@ -0,0 +1,353 @@
 +#include "gui/ps4/CremaOnline.h"
++#include "gui/ps4/CremaProfiles.h"
 +
 +#include "config/CemuConfig.h"
 +
@@ -16388,7 +16568,7 @@ new file mode 100644
 index 00000000..bc691781
 --- /dev/null
 +++ b/src/gui/ps4/PS4WindowSystem.cpp
-@@ -0,0 +1,944 @@
+@@ -0,0 +1,948 @@
 +// PS4 frontend: WindowSystem without a window system. Boots like the wx UI (CemuApp::OnInit +
 +// MainWindow::FileLoad) with fixed paths, renders full screen through VideoOut (PS4WSI.cpp) and
 +// keeps the main thread for the emulator's housekeeping.
@@ -17029,7 +17209,10 @@ index 00000000..bc691781
 +		std::error_code ec;
 +		fs::create_directories(kDataRoot / "games", ec);
 +		std::set<fs::path> failedWriteAccess;
-+		ActiveSettings::SetPaths(false, kAppRoot / "eboot.bin", kDataRoot, kDataRoot, kDataRoot / "cache", kAppRoot, failedWriteAccess);
++		const std::string profileId = CremaProfiles::ActiveId(_pathToUtf8(kDataRoot));
++		if (!CremaProfiles::PrepareMlc(_pathToUtf8(kDataRoot), profileId))
++			Trace("profile MLC preparation failed; refusing to start with an unsafe save path");
++		ActiveSettings::SetPaths(false, kAppRoot / "eboot.bin", kDataRoot / "profiles" / profileId, kDataRoot, kDataRoot / "cache", kAppRoot, failedWriteAccess);
 +		for (auto& path : failedWriteAccess)
 +			Trace(fmt::format("cannot write to {}", _pathToUtf8(path)));
 +		fs::create_directories(ActiveSettings::GetConfigPath("controllerProfiles"), ec);
@@ -17046,6 +17229,7 @@ index 00000000..bc691781
 +		}
 +		// the online world's console files and account in place before Cemu reads them
 +		// (CremaOnline.h): Pretendo's, the private server's, or the offline ones
++		CremaProfiles::Initialize(_pathToUtf8(kDataRoot));
 +		CremaSettings::Load(_pathToUtf8(kDataRoot));
 +		CremaSettings::MountNetworkLibrary();
 +		CremaOnline::CreateFolders(_pathToUtf8(kDataRoot), _pathToUtf8(ActiveSettings::GetMlcPath()));
@@ -19353,7 +19537,7 @@ new file mode 100644
 index 00000000..1db16f63
 --- /dev/null
 +++ b/src/gui/ps4/launcher/Launcher.cpp
-@@ -0,0 +1,5048 @@
+@@ -0,0 +1,5073 @@
 +// The Crema launcher, ported from DolphinPS4's PS4XMB (cover-flow Library and PSP-style XMB, side
 +// panels, themes, wallpapers, sounds, languages). Kept from it: the menus, the game library, the
 +// settings lists (CremaSettings, global or per game), themes and wallpapers, the game folder
@@ -20229,6 +20413,7 @@ index 00000000..1db16f63
 +		SET_GAME_PACKS, // a game's Graphic Packs (settings rows: packs and presets)
 +		SET_UPDATE_CHECK, // Check for Updates
 +		SET_AUTO_UPDATE,  // Automatic Updates: On / Off
++		SET_PROFILE,      // Active save profile
 +		SET_UPDATE,       // the update panel: checking, the prompt, the download, the result
 +		SET_GROUP = 100, // + index into CremaSettings::Categories(): a settings list
 +	};
@@ -21238,6 +21423,7 @@ index 00000000..1db16f63
 +		settings.push_back({"Download Covers", "Box art from GameTDB for your games", -1, -1, SET_COVERS});
 +		settings.push_back({"Check for Updates", "Version " + m_version, -1, -1, SET_UPDATE_CHECK});
 +		settings.push_back({"Automatic Updates", m_prefs.autoUpdate ? "On" : "Off", -1, -1, SET_AUTO_UPDATE});
++		settings.push_back({"Save Profile", CremaProfiles::ActiveName(m_dataDir), -1, -1, SET_PROFILE});
 +		settings.push_back({"Reset All Settings", "Every setting back to the defaults", -1, -1, SET_RESET_ALL});
 +		settings.push_back({"About", "", -1, -1, SET_ABOUT});
 +
@@ -21350,6 +21536,21 @@ index 00000000..1db16f63
 +			StartUpdateCheck(true);
 +			ShowUpdatePanel();
 +			return;
++		case SET_PROFILE:
++		{
++			m_panel.title = "Save Profile";
++			const auto ids = CremaProfiles::List(m_dataDir);
++			for (const auto& id : ids)
++			{
++				std::ifstream nameFile(m_dataDir + "/profiles/" + id + "/name.txt");
++				std::string name; std::getline(nameFile, name);
++				m_panel.options.push_back(name.empty() ? id : name);
++				if (id == CremaProfiles::ActiveId(m_dataDir)) m_panel.selected = (int)m_panel.options.size() - 1;
++			}
++			m_panel.options.push_back("Create New Profile");
++			m_panel.lines = {"", "Each profile has separate Wii U save data", "and save states. Graphics, controls,", "settings and caches remain shared.", "", "Switching applies when the next game starts."};
++			break;
++		}
 +		case SET_AUTO_UPDATE:
 +			m_panel.title = "Automatic Updates";
 +			m_panel.options = {"On", "Off"};
@@ -22012,6 +22213,14 @@ index 00000000..1db16f63
 +		case SET_AUTO_UPDATE:
 +			m_prefs.autoUpdate = option == 0;
 +			break;
++		case SET_PROFILE:
++		{
++			const size_t count = CremaProfiles::List(m_dataDir).size();
++			if ((size_t)option == count) CremaProfiles::CreateNext(m_dataDir);
++			else CremaProfiles::Select(m_dataDir, (size_t)option);
++			BuildItems();
++			return;
++		}
 +		case SET_LANGUAGE:
 +			if (option >= 0 && option < (int)PS4Lang::All().size())
 +				SetLanguage(PS4Lang::All()[option].code);
