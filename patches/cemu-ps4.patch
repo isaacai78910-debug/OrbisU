@@ -190,7 +190,7 @@ new file mode 100644
 index 00000000..00000000
 --- /dev/null
 +++ b/src/gui/ps4/CremaProfiles.cpp
-@@ -0,0 +1,147 @@
+@@ -0,0 +1,166 @@
 +#include "gui/ps4/CremaProfiles.h"
 +
 +#include <algorithm>
@@ -320,6 +320,25 @@ index 00000000..00000000
 +    fs::create_directories(local / "usr" / "save", ec);
 +    if (ec)
 +        return false;
++
++    // Preserve existing Crema saves: the first profile adopts the old shared save folder once.
++    const fs::path oldSave = shared / "usr" / "save";
++    const fs::path profileSave = local / "usr" / "save";
++    if (profileId == "p0001" && fs::exists(oldSave, ec) && oldSave != profileSave)
++    {
++        bool localEmpty = fs::is_empty(profileSave, ec);
++        if (localEmpty && !ec)
++        {
++            for (const auto& entry : fs::directory_iterator(oldSave, ec))
++            {
++                if (ec) return false;
++                fs::rename(entry.path(), profileSave / entry.path().filename(), ec);
++                if (ec) return false;
++            }
++        }
++    }
++    fs::create_directories(oldSave, ec);
++    if (ec) return false;
 +
 +    // All top-level MLC content except usr is shared (updates, system titles, caches).
 +    for (const auto& entry : fs::directory_iterator(shared, ec))
@@ -12216,9 +12235,11 @@ new file mode 100644
 index 00000000..4bf74648
 --- /dev/null
 +++ b/src/gui/ps4/CMakeLists.txt
-@@ -0,0 +1,57 @@
+@@ -0,0 +1,59 @@
 +add_library(CemuPS4Gui
 +	PS4WindowSystem.cpp
++	CremaProfiles.cpp
++	CremaProfiles.h
 +	CremaProfiles.cpp
 +	CremaProfiles.h
 +	CremaCheats.cpp
@@ -12769,7 +12790,7 @@ new file mode 100755
 index 00000000..71d87609
 --- /dev/null
 +++ b/src/gui/ps4/CremaCheatSources.h
-@@ -0,0 +1,39 @@
+@@ -0,0 +1,38 @@
 +// Where a game's cheats come from, besides typing them in: the internet (the Wii U cheat archive
 +// on GitHub, KatsuMaki1/Wiiu-Cheats-Repo, JGecko U lists collected from GBAtemp, named by the
 +// game's product code; and the addresses in crema.ini's cheat_urls) and the cheats folder
@@ -12778,7 +12799,6 @@ index 00000000..71d87609
 +#pragma once
 +
 +#include "gui/ps4/CremaCheats.h"
-+#include "gui/ps4/CremaProfiles.h"
 +
 +#include <string>
 +#include <vector>
@@ -14172,8 +14192,9 @@ new file mode 100644
 index 00000000..fda02d9c
 --- /dev/null
 +++ b/src/gui/ps4/CremaOnline.cpp
-@@ -0,0 +1,353 @@
+@@ -0,0 +1,354 @@
 +#include "gui/ps4/CremaOnline.h"
++#include "gui/ps4/CremaProfiles.h"
 +#include "gui/ps4/CremaProfiles.h"
 +
 +#include "config/CemuConfig.h"
@@ -19537,7 +19558,7 @@ new file mode 100644
 index 00000000..1db16f63
 --- /dev/null
 +++ b/src/gui/ps4/launcher/Launcher.cpp
-@@ -0,0 +1,5073 @@
+@@ -0,0 +1,5099 @@
 +// The Crema launcher, ported from DolphinPS4's PS4XMB (cover-flow Library and PSP-style XMB, side
 +// panels, themes, wallpapers, sounds, languages). Kept from it: the menus, the game library, the
 +// settings lists (CremaSettings, global or per game), themes and wallpapers, the game folder
@@ -20413,6 +20434,7 @@ index 00000000..1db16f63
 +		SET_GAME_PACKS, // a game's Graphic Packs (settings rows: packs and presets)
 +		SET_UPDATE_CHECK, // Check for Updates
 +		SET_AUTO_UPDATE,  // Automatic Updates: On / Off
++		SET_PROFILE,      // Active save profile
 +		SET_PROFILE,      // Active save profile
 +		SET_UPDATE,       // the update panel: checking, the prompt, the download, the result
 +		SET_GROUP = 100, // + index into CremaSettings::Categories(): a settings list
@@ -21424,6 +21446,7 @@ index 00000000..1db16f63
 +		settings.push_back({"Check for Updates", "Version " + m_version, -1, -1, SET_UPDATE_CHECK});
 +		settings.push_back({"Automatic Updates", m_prefs.autoUpdate ? "On" : "Off", -1, -1, SET_AUTO_UPDATE});
 +		settings.push_back({"Save Profile", CremaProfiles::ActiveName(m_dataDir), -1, -1, SET_PROFILE});
++		settings.push_back({"Save Profile", CremaProfiles::ActiveName(m_dataDir), -1, -1, SET_PROFILE});
 +		settings.push_back({"Reset All Settings", "Every setting back to the defaults", -1, -1, SET_RESET_ALL});
 +		settings.push_back({"About", "", -1, -1, SET_ABOUT});
 +
@@ -21536,6 +21559,21 @@ index 00000000..1db16f63
 +			StartUpdateCheck(true);
 +			ShowUpdatePanel();
 +			return;
++		case SET_PROFILE:
++		{
++			m_panel.title = "Save Profile";
++			const auto ids = CremaProfiles::List(m_dataDir);
++			for (const auto& id : ids)
++			{
++				std::ifstream nameFile(m_dataDir + "/profiles/" + id + "/name.txt");
++				std::string name; std::getline(nameFile, name);
++				m_panel.options.push_back(name.empty() ? id : name);
++				if (id == CremaProfiles::ActiveId(m_dataDir)) m_panel.selected = (int)m_panel.options.size() - 1;
++			}
++			m_panel.options.push_back("Create New Profile");
++			m_panel.lines = {"", "Each profile has separate Wii U save data", "and save states. Graphics, controls,", "settings and caches remain shared.", "", "Switching applies when the next game starts."};
++			break;
++		}
 +		case SET_PROFILE:
 +		{
 +			m_panel.title = "Save Profile";
@@ -22213,6 +22251,15 @@ index 00000000..1db16f63
 +		case SET_AUTO_UPDATE:
 +			m_prefs.autoUpdate = option == 0;
 +			break;
++		case SET_PROFILE:
++		{
++			const size_t count = CremaProfiles::List(m_dataDir).size();
++			if ((size_t)option == count) CremaProfiles::CreateNext(m_dataDir);
++			else CremaProfiles::Select(m_dataDir, (size_t)option);
++			m_panel.open = false;
++			BuildItems();
++			return;
++		}
 +		case SET_PROFILE:
 +		{
 +			const size_t count = CremaProfiles::List(m_dataDir).size();
