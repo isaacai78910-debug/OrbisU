@@ -164,6 +164,11 @@ index 8609fd80..475b044d 100644
  	void MlcStorageMountAllTitles();
  
 diff --git a/src/gui/ps4/CremaProfiles.h b/src/gui/ps4/CremaProfiles.h
+new file mode 100644
+index 00000000..00000000
+--- /dev/null
++++ b/src/gui/ps4/CremaProfiles.h
+@@ -0,0 +1,16 @@
 +#pragma once
 +
 +#include <string>
@@ -182,6 +187,11 @@ diff --git a/src/gui/ps4/CremaProfiles.h b/src/gui/ps4/CremaProfiles.h
 +}
 
 diff --git a/src/gui/ps4/CremaProfiles.cpp b/src/gui/ps4/CremaProfiles.cpp
+new file mode 100644
+index 00000000..00000000
+--- /dev/null
++++ b/src/gui/ps4/CremaProfiles.cpp
+@@ -0,0 +1,218 @@
 +#include "gui/ps4/CremaProfiles.h"
 +
 +#include <algorithm>
