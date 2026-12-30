@@ -38,13 +38,13 @@ echo "$VERSION" > "$STAGE/version.txt"
 find "$STAGE" -type d -empty -delete
 # Vulkan (RADV on GNM) runs under the plain homebrew identity (4.5 GiB of direct memory).
 # CEMU_PS4_LAB=1: the experimental line as its own app, "Crema Lab" (CREM00002), installed next to
-# Crema (the stable line) - both use /data/Crema
+# OrbisU (the stable line) - data migration is handled separately; current data root remains /data/Crema
 if [ -n "${CEMU_PS4_LAB:-}" ]; then
-    APP_ID=CREM00002; APP_NAME="Crema Lab"; APP_LABEL=CREMALAB; APP_FILE=Crema-Lab
+    APP_ID=ORBI00002; APP_NAME="OrbisU Lab"; APP_LABEL=ORBISULAB; APP_FILE=OrbisU-Lab
     # version.txt's second line: the updater (CremaUpdater.h) looks for Crema-Lab-v<version>.pkg
     echo lab >> "$STAGE/version.txt"
 else
-    APP_ID=CREM00001; APP_NAME="Crema"; APP_LABEL=CREMA; APP_FILE=Crema
+    APP_ID=ORBI00001; APP_NAME="OrbisU"; APP_LABEL=ORBISU; APP_FILE=OrbisU
 fi
 PKG="$(SFO_STYLE=plain NO_RIGHT_SPRX=1 "$HERE/make-pkg.sh" "$STAGE" "$APP_ID" "$APP_NAME" "$VERSION" "$APP_LABEL" "$PS4_BUILD_ROOT/out" | tail -1)"
 ls -la "$PKG"
