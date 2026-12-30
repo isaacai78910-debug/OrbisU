@@ -16640,7 +16640,7 @@ new file mode 100644
 index 00000000..bc691781
 --- /dev/null
 +++ b/src/gui/ps4/PS4WindowSystem.cpp
-@@ -0,0 +1,952 @@
+@@ -0,0 +1,958 @@
 +// PS4 frontend: WindowSystem without a window system. Boots like the wx UI (CemuApp::OnInit +
 +// MainWindow::FileLoad) with fixed paths, renders full screen through VideoOut (PS4WSI.cpp) and
 +// keeps the main thread for the emulator's housekeeping.
@@ -17293,7 +17293,7 @@ index 00000000..bc691781
 +			Trace("profile MLC preparation failed; refusing to start with an unsafe save path");
 +			return;
 +		}
-+		ActiveSettings::SetPaths(false, kAppRoot / "eboot.bin", kDataRoot, kDataRoot, kDataRoot / "cache", kAppRoot, failedWriteAccess);
++		ActiveSettings::SetPaths(false, kAppRoot / "eboot.bin", kDataRoot / "profiles" / profileId, kDataRoot, kDataRoot / "cache", kAppRoot, failedWriteAccess);
 +		for (auto& path : failedWriteAccess)
 +			Trace(fmt::format("cannot write to {}", _pathToUtf8(path)));
 +		fs::create_directories(ActiveSettings::GetConfigPath("controllerProfiles"), ec);
