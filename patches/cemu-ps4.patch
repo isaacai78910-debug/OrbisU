@@ -164,11 +164,6 @@ index 8609fd80..475b044d 100644
  	void MlcStorageMountAllTitles();
  
 diff --git a/src/gui/ps4/CremaProfiles.h b/src/gui/ps4/CremaProfiles.h
-new file mode 100644
-index 00000000..00000000
---- /dev/null
-+++ b/src/gui/ps4/CremaProfiles.h
-@@ -0,0 +1,16 @@
 +#pragma once
 +
 +#include <string>
@@ -177,7 +172,7 @@ index 00000000..00000000
 +namespace CremaProfiles
 +{
 +// Profiles own only MLC save data. The rest of the MLC is shared through links.
-+void Initialize(const std::string& dataDir);
++bool Initialize(const std::string& dataDir);
 +std::vector<std::string> List(const std::string& dataDir);
 +std::string ActiveId(const std::string& dataDir);
 +std::string ActiveName(const std::string& dataDir);
@@ -185,12 +180,8 @@ index 00000000..00000000
 +bool CreateNext(const std::string& dataDir);
 +bool PrepareMlc(const std::string& dataDir, const std::string& profileId);
 +}
+
 diff --git a/src/gui/ps4/CremaProfiles.cpp b/src/gui/ps4/CremaProfiles.cpp
-new file mode 100644
-index 00000000..00000000
---- /dev/null
-+++ b/src/gui/ps4/CremaProfiles.cpp
-@@ -0,0 +1,167 @@
 +#include "gui/ps4/CremaProfiles.h"
 +
 +#include <algorithm>
@@ -221,6 +212,7 @@ index 00000000..00000000
 +{
 +    std::error_code ec;
 +    fs::create_directories(path.parent_path(), ec);
++    if (ec) return false;
 +    const fs::path temp = path.string() + ".part";
 +    {
 +        std::ofstream out(temp, std::ios::trunc);
@@ -242,6 +234,43 @@ index 00000000..00000000
 +    return name.empty() ? folder.filename().string() : name;
 +}
 +
++bool CopyContents(const fs::path& source, const fs::path& destination, const std::string& skip = {})
++{
++    std::error_code ec;
++    if (!fs::exists(source, ec)) return true;
++    fs::create_directories(destination, ec);
++    if (ec) return false;
++    for (const auto& entry : fs::directory_iterator(source, ec))
++    {
++        if (ec) return false;
++        if (!skip.empty() && entry.path().filename() == skip) continue;
++        const fs::path target = destination / entry.path().filename();
++        fs::copy(entry.path(), target, fs::copy_options::recursive | fs::copy_options::skip_existing, ec);
++        if (ec) return false;
++    }
++    return true;
++}
++
++bool EnsureSharedSystem(const fs::path& sharedSystem, const fs::path& profileSystem)
++{
++    std::error_code ec;
++    fs::create_directories(sharedSystem, ec);
++    if (ec) return false;
++    if (fs::is_symlink(profileSystem, ec)) return true;
++    if (fs::exists(profileSystem, ec))
++    {
++        if (!fs::is_directory(profileSystem, ec)) return false;
++        // Preserve account files left by an earlier profile implementation before linking.
++        if (!CopyContents(profileSystem, sharedSystem)) return false;
++        fs::remove_all(profileSystem, ec);
++        if (ec) return false;
++    }
++    fs::create_directories(profileSystem.parent_path(), ec);
++    if (ec) return false;
++    fs::create_symlink(sharedSystem, profileSystem, ec);
++    return !ec;
++}
++
 +bool LinkIfMissing(const fs::path& source, const fs::path& destination)
 +{
 +    std::error_code ec;
@@ -249,7 +278,7 @@ index 00000000..00000000
 +        return true;
 +    if (!fs::exists(source, ec))
 +        fs::create_directories(source, ec);
-+    ec.clear();
++    if (ec) return false;
 +    fs::create_symlink(source, destination, ec);
 +    return !ec;
 +}
@@ -259,10 +288,15 @@ index 00000000..00000000
 +{
 +    std::vector<std::string> ids;
 +    std::error_code ec;
-+    for (const auto& entry : fs::directory_iterator(Root(dataDir), ec))
-+        if (entry.is_directory(ec) && entry.path().filename().string().size() == 5 &&
-+            entry.path().filename().string()[0] == 'p')
-+            ids.push_back(entry.path().filename().string());
++    const fs::path root = Root(dataDir);
++    if (!fs::is_directory(root, ec)) return ids;
++    for (const auto& entry : fs::directory_iterator(root, ec))
++    {
++        const std::string id = entry.path().filename().string();
++        if (!ec && entry.is_directory(ec) && id.size() == 5 && id[0] == 'p' &&
++            id.find_first_not_of("p0123456789") == std::string::npos)
++            ids.push_back(id);
++    }
 +    std::sort(ids.begin(), ids.end());
 +    return ids;
 +}
@@ -279,14 +313,38 @@ index 00000000..00000000
 +    return Name(Root(dataDir) / ActiveId(dataDir));
 +}
 +
-+void Initialize(const std::string& dataDir)
++bool Initialize(const std::string& dataDir)
 +{
 +    std::error_code ec;
-+    fs::create_directories(Root(dataDir) / "p0001" / "mlc01" / "usr" / "save", ec);
-+    if (!fs::exists(Root(dataDir) / "p0001" / "name.txt", ec))
-+        WriteAtomic(Root(dataDir) / "p0001" / "name.txt", "Player 1");
-+    if (Read(ActiveFile(dataDir)).empty())
-+        WriteAtomic(ActiveFile(dataDir), "p0001");
++    const fs::path first = Root(dataDir) / "p0001";
++    fs::create_directories(first / "mlc01" / "usr" / "save", ec);
++    if (ec) return false;
++    if (!fs::exists(first / "name.txt", ec) && !WriteAtomic(first / "name.txt", "Player 1"))
++        return false;
++    if (Read(ActiveFile(dataDir)).empty() && !WriteAtomic(ActiveFile(dataDir), "p0001"))
++        return false;
++
++    // One-time, non-destructive migration: copy legacy game saves and save states into Player 1.
++    // The original folders stay untouched until the new profile has been verified on hardware.
++    const fs::path legacySave = fs::path(dataDir) / "mlc01" / "usr" / "save";
++    const fs::path playerSave = first / "mlc01" / "usr" / "save";
++    if (!fs::exists(first / "legacy-save-migrated.txt", ec))
++    {
++        if (!CopyContents(legacySave, playerSave, "system"))
++            return false;
++        if (!WriteAtomic(first / "legacy-save-migrated.txt", "copied"))
++            return false;
++    }
++    const fs::path legacyStates = fs::path(dataDir) / "savestates";
++    const fs::path playerStates = first / "savestates";
++    if (!fs::exists(first / "legacy-states-migrated.txt", ec))
++    {
++        if (!CopyContents(legacyStates, playerStates))
++            return false;
++        if (!WriteAtomic(first / "legacy-states-migrated.txt", "copied"))
++            return false;
++    }
++    return true;
 +}
 +
 +bool Select(const std::string& dataDir, size_t index)
@@ -301,6 +359,7 @@ index 00000000..00000000
 +    unsigned next = 1;
 +    for (const auto& id : ids)
 +        next = std::max(next, (unsigned)std::strtoul(id.c_str() + 1, nullptr, 10) + 1);
++    if (next > 9999) return false;
 +    char id[8];
 +    std::snprintf(id, sizeof(id), "p%04u", next);
 +    const fs::path folder = Root(dataDir) / id;
@@ -317,47 +376,31 @@ index 00000000..00000000
 +    const fs::path shared = fs::path(dataDir) / "mlc01";
 +    const fs::path local = Root(dataDir) / profileId / "mlc01";
 +    std::error_code ec;
-+    fs::create_directories(shared / "usr", ec);
++    fs::create_directories(shared / "usr" / "save" / "system", ec);
 +    fs::create_directories(local / "usr" / "save", ec);
-+    if (ec)
-+        return false;
-+
-+    // Preserve existing Crema saves: the first profile adopts the old shared save folder once.
-+    const fs::path oldSave = shared / "usr" / "save";
-+    const fs::path profileSave = local / "usr" / "save";
-+    if (profileId == "p0001" && fs::exists(oldSave, ec) && oldSave != profileSave)
-+    {
-+        bool localEmpty = fs::is_empty(profileSave, ec);
-+        if (localEmpty && !ec)
-+        {
-+            for (const auto& entry : fs::directory_iterator(oldSave, ec))
-+            {
-+                if (ec) return false;
-+                fs::rename(entry.path(), profileSave / entry.path().filename(), ec);
-+                if (ec) return false;
-+            }
-+        }
-+    }
-+    fs::create_directories(oldSave, ec);
 +    if (ec) return false;
 +
-+    // All top-level MLC content except usr is shared (updates, system titles, caches).
++    // All MLC content except usr/save is shared between profiles.
 +    for (const auto& entry : fs::directory_iterator(shared, ec))
 +    {
++        if (ec) return false;
 +        const std::string name = entry.path().filename().string();
 +        if (name != "usr" && !LinkIfMissing(entry.path(), local / name))
 +            return false;
 +    }
-+    // Under usr, everything except save is shared. Online staging writes into this profile's save.
 +    for (const auto& entry : fs::directory_iterator(shared / "usr", ec))
 +    {
++        if (ec) return false;
 +        const std::string name = entry.path().filename().string();
 +        if (name != "save" && !LinkIfMissing(entry.path(), local / "usr" / name))
 +            return false;
 +    }
-+    return true;
++
++    // Wii U account data and online staging remain shared; game save folders are profile-local.
++    return EnsureSharedSystem(shared / "usr" / "save" / "system", local / "usr" / "save" / "system");
 +}
 +}
+
 diff --git a/src/Cafe/CremaSaveState.cpp b/src/Cafe/CremaSaveState.cpp
 new file mode 100755
 index 00000000..5e9e1bfe
@@ -17225,7 +17268,11 @@ index 00000000..bc691781
 +			}
 +		}
 +		MergeOldDataFolder();
-+		CremaProfiles::Initialize(_pathToUtf8(kDataRoot));
++		if (!CremaProfiles::Initialize(_pathToUtf8(kDataRoot)))
++		{
++			Trace("profile initialization or legacy save migration failed; refusing to start");
++			return;
++		}
 +
 +		std::error_code ec;
 +		fs::create_directories(kDataRoot / "games", ec);
@@ -17236,7 +17283,7 @@ index 00000000..bc691781
 +			Trace("profile MLC preparation failed; refusing to start with an unsafe save path");
 +			return;
 +		}
-+		ActiveSettings::SetPaths(false, kAppRoot / "eboot.bin", kDataRoot / "profiles" / profileId, kDataRoot, kDataRoot / "cache", kAppRoot, failedWriteAccess);
++		ActiveSettings::SetPaths(false, kAppRoot / "eboot.bin", kDataRoot, kDataRoot, kDataRoot / "cache", kAppRoot, failedWriteAccess);
 +		for (auto& path : failedWriteAccess)
 +			Trace(fmt::format("cannot write to {}", _pathToUtf8(path)));
 +		fs::create_directories(ActiveSettings::GetConfigPath("controllerProfiles"), ec);
@@ -17251,6 +17298,8 @@ index 00000000..bc691781
 +			GetConfig().graphic_api = GraphicAPI::kVulkan;
 +			GetConfigHandle().Save();
 +		}
++		// Route only the MLC to the active profile; config, user data and caches stay shared.
++		GetConfig().mlc_path = _pathToUtf8(kDataRoot / "profiles" / profileId / "mlc01");
 +		// the online world's console files and account in place before Cemu reads them
 +		// (CremaOnline.h): Pretendo's, the private server's, or the offline ones
 +		CremaSettings::Load(_pathToUtf8(kDataRoot));
