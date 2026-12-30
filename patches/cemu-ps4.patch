@@ -190,11 +190,12 @@ new file mode 100644
 index 00000000..00000000
 --- /dev/null
 +++ b/src/gui/ps4/CremaProfiles.cpp
-@@ -0,0 +1,166 @@
+@@ -0,0 +1,167 @@
 +#include "gui/ps4/CremaProfiles.h"
 +
 +#include <algorithm>
 +#include <cstdio>
++#include <cstdlib>
 +#include <filesystem>
 +#include <fstream>
 +#include <string>
@@ -12235,11 +12236,9 @@ new file mode 100644
 index 00000000..4bf74648
 --- /dev/null
 +++ b/src/gui/ps4/CMakeLists.txt
-@@ -0,0 +1,59 @@
+@@ -0,0 +1,57 @@
 +add_library(CemuPS4Gui
 +	PS4WindowSystem.cpp
-+	CremaProfiles.cpp
-+	CremaProfiles.h
 +	CremaProfiles.cpp
 +	CremaProfiles.h
 +	CremaCheats.cpp
@@ -14192,9 +14191,8 @@ new file mode 100644
 index 00000000..fda02d9c
 --- /dev/null
 +++ b/src/gui/ps4/CremaOnline.cpp
-@@ -0,0 +1,354 @@
+@@ -0,0 +1,353 @@
 +#include "gui/ps4/CremaOnline.h"
-+#include "gui/ps4/CremaProfiles.h"
 +#include "gui/ps4/CremaProfiles.h"
 +
 +#include "config/CemuConfig.h"
@@ -16589,7 +16587,7 @@ new file mode 100644
 index 00000000..bc691781
 --- /dev/null
 +++ b/src/gui/ps4/PS4WindowSystem.cpp
-@@ -0,0 +1,948 @@
+@@ -0,0 +1,952 @@
 +// PS4 frontend: WindowSystem without a window system. Boots like the wx UI (CemuApp::OnInit +
 +// MainWindow::FileLoad) with fixed paths, renders full screen through VideoOut (PS4WSI.cpp) and
 +// keeps the main thread for the emulator's housekeeping.
@@ -16620,6 +16618,7 @@ index 00000000..bc691781
 +#include "gui/ps4/CremaCheats.h"
 +#include "gui/ps4/CremaMii.h"
 +#include "gui/ps4/CremaOnline.h"
++#include "gui/ps4/CremaProfiles.h"
 +#include "gui/ps4/PS4PauseMenu.h"
 +#include "gui/ps4/launcher/CremaSettings.h"
 +#include "gui/ps4/launcher/Launcher.h"
@@ -17226,13 +17225,17 @@ index 00000000..bc691781
 +			}
 +		}
 +		MergeOldDataFolder();
++		CremaProfiles::Initialize(_pathToUtf8(kDataRoot));
 +
 +		std::error_code ec;
 +		fs::create_directories(kDataRoot / "games", ec);
 +		std::set<fs::path> failedWriteAccess;
 +		const std::string profileId = CremaProfiles::ActiveId(_pathToUtf8(kDataRoot));
 +		if (!CremaProfiles::PrepareMlc(_pathToUtf8(kDataRoot), profileId))
++		{
 +			Trace("profile MLC preparation failed; refusing to start with an unsafe save path");
++			return;
++		}
 +		ActiveSettings::SetPaths(false, kAppRoot / "eboot.bin", kDataRoot / "profiles" / profileId, kDataRoot, kDataRoot / "cache", kAppRoot, failedWriteAccess);
 +		for (auto& path : failedWriteAccess)
 +			Trace(fmt::format("cannot write to {}", _pathToUtf8(path)));
@@ -17250,7 +17253,6 @@ index 00000000..bc691781
 +		}
 +		// the online world's console files and account in place before Cemu reads them
 +		// (CremaOnline.h): Pretendo's, the private server's, or the offline ones
-+		CremaProfiles::Initialize(_pathToUtf8(kDataRoot));
 +		CremaSettings::Load(_pathToUtf8(kDataRoot));
 +		CremaSettings::MountNetworkLibrary();
 +		CremaOnline::CreateFolders(_pathToUtf8(kDataRoot), _pathToUtf8(ActiveSettings::GetMlcPath()));
@@ -19558,7 +19560,7 @@ new file mode 100644
 index 00000000..1db16f63
 --- /dev/null
 +++ b/src/gui/ps4/launcher/Launcher.cpp
-@@ -0,0 +1,5099 @@
+@@ -0,0 +1,5075 @@
 +// The Crema launcher, ported from DolphinPS4's PS4XMB (cover-flow Library and PSP-style XMB, side
 +// panels, themes, wallpapers, sounds, languages). Kept from it: the menus, the game library, the
 +// settings lists (CremaSettings, global or per game), themes and wallpapers, the game folder
@@ -19571,6 +19573,7 @@ index 00000000..1db16f63
 +#include "gui/ps4/launcher/CremaHttp.h"
 +#include "config/ActiveSettings.h"
 +#include "gui/ps4/CremaCheats.h"
++#include "gui/ps4/CremaProfiles.h"
 +#include "gui/ps4/CremaOnline.h"
 +#include "gui/ps4/launcher/CremaSettings.h"
 +#include "gui/ps4/launcher/CremaUpdater.h"
@@ -20434,7 +20437,6 @@ index 00000000..1db16f63
 +		SET_GAME_PACKS, // a game's Graphic Packs (settings rows: packs and presets)
 +		SET_UPDATE_CHECK, // Check for Updates
 +		SET_AUTO_UPDATE,  // Automatic Updates: On / Off
-+		SET_PROFILE,      // Active save profile
 +		SET_PROFILE,      // Active save profile
 +		SET_UPDATE,       // the update panel: checking, the prompt, the download, the result
 +		SET_GROUP = 100, // + index into CremaSettings::Categories(): a settings list
@@ -21446,7 +21448,6 @@ index 00000000..1db16f63
 +		settings.push_back({"Check for Updates", "Version " + m_version, -1, -1, SET_UPDATE_CHECK});
 +		settings.push_back({"Automatic Updates", m_prefs.autoUpdate ? "On" : "Off", -1, -1, SET_AUTO_UPDATE});
 +		settings.push_back({"Save Profile", CremaProfiles::ActiveName(m_dataDir), -1, -1, SET_PROFILE});
-+		settings.push_back({"Save Profile", CremaProfiles::ActiveName(m_dataDir), -1, -1, SET_PROFILE});
 +		settings.push_back({"Reset All Settings", "Every setting back to the defaults", -1, -1, SET_RESET_ALL});
 +		settings.push_back({"About", "", -1, -1, SET_ABOUT});
 +
@@ -21559,21 +21560,6 @@ index 00000000..1db16f63
 +			StartUpdateCheck(true);
 +			ShowUpdatePanel();
 +			return;
-+		case SET_PROFILE:
-+		{
-+			m_panel.title = "Save Profile";
-+			const auto ids = CremaProfiles::List(m_dataDir);
-+			for (const auto& id : ids)
-+			{
-+				std::ifstream nameFile(m_dataDir + "/profiles/" + id + "/name.txt");
-+				std::string name; std::getline(nameFile, name);
-+				m_panel.options.push_back(name.empty() ? id : name);
-+				if (id == CremaProfiles::ActiveId(m_dataDir)) m_panel.selected = (int)m_panel.options.size() - 1;
-+			}
-+			m_panel.options.push_back("Create New Profile");
-+			m_panel.lines = {"", "Each profile has separate Wii U save data", "and save states. Graphics, controls,", "settings and caches remain shared.", "", "Switching applies when the next game starts."};
-+			break;
-+		}
 +		case SET_PROFILE:
 +		{
 +			m_panel.title = "Save Profile";
@@ -22257,14 +22243,6 @@ index 00000000..1db16f63
 +			if ((size_t)option == count) CremaProfiles::CreateNext(m_dataDir);
 +			else CremaProfiles::Select(m_dataDir, (size_t)option);
 +			m_panel.open = false;
-+			BuildItems();
-+			return;
-+		}
-+		case SET_PROFILE:
-+		{
-+			const size_t count = CremaProfiles::List(m_dataDir).size();
-+			if ((size_t)option == count) CremaProfiles::CreateNext(m_dataDir);
-+			else CremaProfiles::Select(m_dataDir, (size_t)option);
 +			BuildItems();
 +			return;
 +		}
