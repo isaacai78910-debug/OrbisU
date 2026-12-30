@@ -28,11 +28,11 @@ This file tracks work on the `optimize/ps4-memory-stability` branch. It distingu
 - [ ] Add validation for profile switching, missing profiles, interrupted migration, and legacy saves.
 - [ ] Instrument memory allocation/failure data before changing heap sizing or shader concurrency.
 - [ ] Build on the PS4 toolchain and test on hardware.
-- [ ] Rename the app to OrbisU while preserving credits, license notices, and upgrade/migration guidance.
+- [x] Change the package identity and output filename to OrbisU (stable and lab package variants).\n- [ ] Finish renaming updater/release references and app assets while preserving credits and license notices.\n- [ ] Implement data-root migration from `/data/Crema` safely; the current runtime data root is intentionally unchanged.
 
 ## Current status
 
-**No runtime behavior has been changed yet.** The initial work in this branch is repository inspection and this tracker. Profile routing is not considered implemented until all save paths have been traced and the changes have been built and tested.
+**Packaging identity has been changed, but the emulator runtime is not yet renamed.** The package script now emits OrbisU package IDs/names and OrbisU output filenames. The runtime still uses `/data/Crema`, intentionally, until a migration can preserve existing user data. Profile routing is not implemented yet; all save paths must be traced and tested first.
 
 ## Profile data boundary
 
