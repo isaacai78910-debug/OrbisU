@@ -17293,7 +17293,7 @@ index 00000000..bc691781
 +			Trace("profile MLC preparation failed; refusing to start with an unsafe save path");
 +			return;
 +		}
-+		ActiveSettings::SetPaths(false, kAppRoot / "eboot.bin", kDataRoot / "profiles" / profileId, kDataRoot, kDataRoot / "cache", kAppRoot, failedWriteAccess);
++		ActiveSettings::SetPaths(false, kAppRoot / "eboot.bin", kDataRoot, kDataRoot, kDataRoot / "cache", kAppRoot, failedWriteAccess);
 +		for (auto& path : failedWriteAccess)
 +			Trace(fmt::format("cannot write to {}", _pathToUtf8(path)));
 +		fs::create_directories(ActiveSettings::GetConfigPath("controllerProfiles"), ec);
